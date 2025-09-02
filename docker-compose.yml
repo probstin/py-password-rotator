@@ -1,0 +1,78 @@
+version: "3.9"
+
+services:
+  vault:
+    image: hashicorp/vault:1.15
+    container_name: vault
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: root
+      VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
+    ports: [ "8200:8200" ]
+    command: ["server", "-dev", "-dev-root-token-id=root", "-dev-listen-address=0.0.0.0:8200"]
+    healthcheck:
+      test: ["CMD", "vault", "status", "-address=http://127.0.0.1:8200"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  expapi:
+    build: ./mock-exp-api
+    container_name: expapi
+    ports: [ "8080:8080" ]
+
+  oracle:
+    image: gvenzl/oracle-free:23-slim
+    container_name: oracle
+    environment:
+      ORACLE_PASSWORD: "Admin12345"
+      APP_USER: "APPUSER"
+      APP_USER_PASSWORD: "OldPassw0rd!"
+    ports:
+      - "1521:1521"
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'select 1 from dual;' | sqlplus -s sys/Admin12345@localhost:1521/FREEPDB1 as sysdba || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 40
+
+  health:
+    build: ./mock-health
+    container_name: health
+    ports: [ "9000:9000" ]
+
+  rotator:
+    build: ./rotator
+    container_name: rotator
+    depends_on:
+      vault:
+        condition: service_healthy
+      expapi:
+        condition: service_started
+      oracle:
+        condition: service_healthy
+      health:
+        condition: service_started
+    environment:
+      # Load from local .env
+      VAULT_ADDR: ${VAULT_ADDR}
+      VAULT_TOKEN: ${VAULT_TOKEN}
+      VAULT_NAMESPACE: ${VAULT_NAMESPACE}
+      KV_MOUNT: ${KV_MOUNT}
+      SECRET_NAME: ${SECRET_NAME}
+      EXPIRY_DAYS: ${EXPIRY_DAYS}
+      EXPIRY_FORMAT: ${EXPIRY_FORMAT}
+      EXP_API_BASE: ${EXP_API_BASE}
+      EXP_TOKEN_URL: ${EXP_TOKEN_URL}
+      EXP_CLIENT_ID: ${EXP_CLIENT_ID}
+      EXP_CLIENT_SECRET: ${EXP_CLIENT_SECRET}
+      EXP_OAUTH_SCOPE: ${EXP_OAUTH_SCOPE}
+      EXP_CLIENT_CERT: ${EXP_CLIENT_CERT}
+      EXP_CLIENT_KEY: ${EXP_CLIENT_KEY}
+      EXP_CA_BUNDLE: ${EXP_CA_BUNDLE}
+      CF_API: ${CF_API}
+      CF_ORG: ${CF_ORG}
+      CF_SPACE: ${CF_SPACE}
+      CF_SKIP: ${CF_SKIP}
+      APP_HEALTHCHECK_URL: ${APP_HEALTHCHECK_URL}
+      ORACLE_DSN: ${ORACLE_DSN}
+    command: ["python", "-m", "src.main", "--app", "my-svc", "--env", "prod"]
